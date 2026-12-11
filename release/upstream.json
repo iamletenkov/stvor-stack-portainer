@@ -1,0 +1,10 @@
+{
+  "image": "docker.io/portainer/portainer-ce",
+  "version": "2.45.5",
+  "repo": "https://github.com/portainer/portainer",
+  "commit": "93a0aa0759fbd8fb4ea5ab66254274b640d9e8d9",
+  "manifests": {
+    "amd64": "sha256:3cf45f52872234225eb4c87a1389c9230dfb0f666c166b1e319eb908bef14837",
+    "arm64": "sha256:3a25df7364793dcfd52ef29aeb43fb9ba41a4d00f7f78fda1d911175cc5454f0"
+  }
+}

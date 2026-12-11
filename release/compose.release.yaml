@@ -1,0 +1,29 @@
+services:
+  portainer:
+    image: ${STACK_REGISTRY:?}/__IMAGE__
+    pull_policy: never
+    restart: unless-stopped
+    command:
+      - --host=unix:///var/run/docker.sock
+      - --http-disabled
+      - --admin-password-file=/run/secrets/admin_password
+    ports:
+      - "0.0.0.0:${PORTAINER_HTTPS_PORT:?}:9443"
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      - portainer-data:/data
+    secrets: [admin_password]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  portainer-data: {}
+
+secrets:
+  admin_password:
+    file: ${STACK_SECRETS_DIR:?}/admin_password

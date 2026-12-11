@@ -1,0 +1,5 @@
+/dist/
+/.scratchpad/
+.env
+.env.*
+*.key

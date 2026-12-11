@@ -1,0 +1,16 @@
+schema: 1
+parameters:
+  - name: PORTAINER_HTTPS_PORT
+    title: Внешний HTTPS-порт Portainer
+    description: Порт на всех IPv4-интерфейсах робота.
+    type: integer
+    scope: robot
+    default: 9443
+    min: 1
+    max: 65535
+secrets:
+  - name: admin_password
+    title: Начальный пароль администратора Portainer
+    description: Для первого запуска на пустом томе. Укажите отдельный пароль для каждого робота.
+    scope: robot
+    required: true
