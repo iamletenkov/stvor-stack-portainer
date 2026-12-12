@@ -2,8 +2,8 @@
 # Один каталог релиза на архитектуру. Повтор из того же коммита даёт те же файлы.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=1.0.0
-counter=1
+version=1.1.0
+counter=2
 stack=${STVOR_STACK:-portainer}
 dist=${DIST:-dist}
 source_repo=https://github.com/iamletenkov/stvor-stack-portainer

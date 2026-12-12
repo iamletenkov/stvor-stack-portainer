@@ -1,8 +1,16 @@
 schema: 1
 parameters:
+  - name: PORTAINER_HTTP_PORT
+    title: Внешний HTTP-порт Portainer
+    description: Порт на всех IPv4-интерфейсах робота. Передаёт пароли без шифрования. Должен отличаться от HTTPS-порта.
+    type: integer
+    scope: robot
+    default: 9000
+    min: 1
+    max: 65535
   - name: PORTAINER_HTTPS_PORT
     title: Внешний HTTPS-порт Portainer
-    description: Порт на всех IPv4-интерфейсах робота.
+    description: Порт на всех IPv4-интерфейсах робота. Должен отличаться от HTTP-порта.
     type: integer
     scope: robot
     default: 9443

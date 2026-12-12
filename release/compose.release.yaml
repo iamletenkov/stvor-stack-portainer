@@ -5,9 +5,10 @@ services:
     restart: unless-stopped
     command:
       - --host=unix:///var/run/docker.sock
-      - --http-disabled
+      - --http-enabled
       - --admin-password-file=/run/secrets/admin_password
     ports:
+      - "0.0.0.0:${PORTAINER_HTTP_PORT:?}:9000"
       - "0.0.0.0:${PORTAINER_HTTPS_PORT:?}:9443"
     volumes:
       - type: bind
@@ -17,6 +18,12 @@ services:
           create_host_path: false
       - portainer-data:/data
     secrets: [admin_password]
+    healthcheck:
+      test: ["CMD", "/bin/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/api/system/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
