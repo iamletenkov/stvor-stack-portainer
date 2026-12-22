@@ -8,8 +8,9 @@ for arch in amd64 arm64; do
     dir="$out/$arch"
     image=$(jq -er --arg arch "$arch" '
         select(.stack == "portainer-test" and .variant == $arch and .compat.arch == $arch)
-        | select(.version == "1.1.0" and .release_counter == 2)
-        | select(.images == [.components[0].image]) | .images[0]' "$dir/release.json")
+        | select(.version == "1.1.1" and .release_counter == 3)
+        | select(.images == [.components[0].image] and .components[0].version == "2.45.5")
+        | .images[0]' "$dir/release.json")
     for file in compose parameters; do
         digest=$(sha256sum "$dir/$file.yaml" | cut -d' ' -f1)
         jq -e --arg key "$file" --arg digest "sha256:$digest" '.[$key].digest == $digest' "$dir/release.json" >/dev/null
@@ -35,3 +36,4 @@ for arch in amd64 arm64; do
     done
 done
 bash stvor-stack-publish.sh --self-test
+bash scripts/check-publication.sh
