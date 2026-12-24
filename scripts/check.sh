@@ -19,7 +19,7 @@ for arch in amd64 arm64; do
         read -r http_port https_port <<<"$pair"
         STACK_REGISTRY=registry.invalid STACK_SECRETS_DIR="$out" \
             PORTAINER_HTTP_PORT="$http_port" PORTAINER_HTTPS_PORT="$https_port" \
-            docker compose -p check -f "$dir/compose.yaml" config --format json |
+            docker compose --env-file /dev/null -p check -f "$dir/compose.yaml" config --format json |
             jq -e --arg image "registry.invalid/$image" --arg http "$http_port" --arg https "$https_port" '
                 .services.portainer as $p | $p.image == $image and
                 ($p.ports | length) == 2 and

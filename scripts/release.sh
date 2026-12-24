@@ -24,7 +24,7 @@ image_ref() {
 render_manifest() {
     local arch=$1 dir=$2 commit created image compose_sum params_sum
     commit=$(git rev-parse HEAD)
-    created=$(date -u -d "@$(git log -1 --format=%ct)" +%FT%TZ)
+    created=$(date -u -d "@$(git log -1 --format=%ct "$commit")" +%FT%TZ)
     image=$(image_ref "$arch")
     compose_sum=$(sha256sum <"$dir/compose.yaml")
     params_sum=$(sha256sum <"$dir/parameters.yaml")
@@ -57,37 +57,46 @@ check_paths() {
     done
 }
 
+render_package() {
+    local arch=$1 dir=$2 image
+    image=$(image_ref "$arch")
+    sed "s|__IMAGE__|$image|" release/compose.release.yaml >"$dir/compose.yaml"
+    cp release/parameters.yaml CHANGELOG.md "$dir/"
+    render_manifest "$arch" "$dir" >"$dir/release.json"
+    (cd "$dir" && sha256sum -- "${files[@]}" >SHA256SUMS)
+}
+
 render() {
-    local arch dir image
+    local arch dir
     for arch in "${arches[@]}"; do
         dir="$dist/$arch"
-        image=$(image_ref "$arch")
         check_paths "$dir"
         mkdir -p "$dir"
-        sed "s|__IMAGE__|$image|" release/compose.release.yaml >"$dir/compose.yaml"
-        cp release/parameters.yaml CHANGELOG.md "$dir/"
-        render_manifest "$arch" "$dir" >"$dir/release.json"
-        (cd "$dir" && sha256sum -- "${files[@]}" >SHA256SUMS)
+        render_package "$arch" "$dir"
         printf 'Подготовлен %s\n' "$dir"
     done
 }
 
+verify_package() {
+    local arch=$1 dir="$dist/$1" image
+    check_paths "$dir"
+    [[ -s "$dir/SHA256SUMS" ]] || fail "Нет пакета $dir. Выполните make release-build"
+    cmp -s "$dir/SHA256SUMS" <(cd "$dir" && sha256sum -- "${files[@]}") ||
+        fail "Не сходятся контрольные суммы: $dir"
+    cmp -s "$dir/release.json" <(render_manifest "$arch" "$dir") ||
+        fail "Проверьте манифест $dir. Он должен соответствовать слагу, коммиту и версии из checkout"
+    image=$(image_ref "$arch")
+    if ! cmp -s "$dir/compose.yaml" <(sed "s|__IMAGE__|$image|" release/compose.release.yaml) ||
+        ! cmp -s "$dir/parameters.yaml" release/parameters.yaml ||
+        ! cmp -s "$dir/CHANGELOG.md" CHANGELOG.md; then
+        fail "Файлы $dir отличаются от шаблонов этого checkout"
+    fi
+}
+
 verify_packages() {
-    local arch dir image
+    local arch
     for arch in "${arches[@]}"; do
-        dir="$dist/$arch"
-        check_paths "$dir"
-        [[ -s "$dir/SHA256SUMS" ]] || fail "Нет пакета $dir. Выполните make render"
-        cmp -s "$dir/SHA256SUMS" <(cd "$dir" && sha256sum -- "${files[@]}") ||
-            fail "Не сходятся контрольные суммы: $dir"
-        cmp -s "$dir/release.json" <(render_manifest "$arch" "$dir") ||
-            fail "Проверьте манифест $dir. Он должен соответствовать слагу, коммиту и версии из checkout"
-        image=$(image_ref "$arch")
-        if ! cmp -s "$dir/compose.yaml" <(sed "s|__IMAGE__|$image|" release/compose.release.yaml) ||
-            ! cmp -s "$dir/parameters.yaml" release/parameters.yaml ||
-            ! cmp -s "$dir/CHANGELOG.md" CHANGELOG.md; then
-            fail "Файлы $dir отличаются от шаблонов этого checkout"
-        fi
+        verify_package "$arch"
     done
 }
 
@@ -108,23 +117,71 @@ inspect() {
     ' "$dist/amd64/parameters.yaml"
 }
 
-publication_target() {
+require_clean() {
     local status
+    status=$(git status --porcelain --untracked-files=normal)
+    [[ -z "$status" ]] || fail 'Зафиксируйте изменения перед выпуском'
+}
+
+registry_target() {
     url=${STVOR_URL:-}
     url=${url%/}
     [[ $url =~ ^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$ ]] || fail 'STVOR_URL должен быть HTTPS-адресом портала без пути'
-    [[ ${STVOR_STACK_KEY:-} =~ ^sck_[a-zA-Z0-9_-]{16,128}={0,2}$ ]] || fail 'Укажите ключ проекта в STVOR_STACK_KEY'
-    status=$(git status --porcelain --untracked-files=normal)
-    [[ -z "$status" ]] ||
-        fail 'Зафиксируйте изменения перед публикацией'
     registry="registry.${url#https://}"
 }
 
+publication_target() {
+    registry_target
+    [[ ${STVOR_STACK_KEY:-} =~ ^sck_[a-zA-Z0-9_-]{16,128}={0,2}$ ]] || fail 'Укажите ключ проекта в STVOR_STACK_KEY'
+    require_clean
+}
+
+check_release() {
+    local arch image upstream_image
+    registry_target
+    require_clean
+    command -v curl >/dev/null || fail 'Установите curl для регистрации'
+    command -v skopeo >/dev/null || fail 'Установите skopeo для копирования образов'
+    upstream_image=$(jq -er '.image | strings | select(length > 0)' "$upstream")
+    docker compose version >/dev/null
+    for arch in "${arches[@]}"; do
+        image=$(image_ref "$arch")
+        printf 'linux/%s  %s@%s → %s/%s\n' "$arch" "$upstream_image" "${image##*@}" "$registry" "$image"
+        sed "s|__IMAGE__|$image|" release/compose.release.yaml |
+            STACK_REGISTRY=registry.invalid STACK_SECRETS_DIR=/nonexistent \
+            PORTAINER_HTTP_PORT=9000 PORTAINER_HTTPS_PORT=9443 \
+            docker compose --env-file /dev/null -f - config -q
+    done
+}
+
+prepare_package() (
+    local arch=$1 dir="$dist/$1" stage
+    if [[ -e "$dir" || -L "$dir" ]]; then
+        verify_package "$arch"
+        return
+    fi
+    mkdir -p "$dist"
+    stage=$(mktemp -d "$dist/.stage.XXXXXX")
+    trap 'rm -f -- "$stage"/release.json "$stage"/compose.yaml "$stage"/parameters.yaml "$stage"/CHANGELOG.md "$stage"/SHA256SUMS; rmdir -- "$stage"' EXIT
+    render_package "$arch" "$stage"
+    mv -T -- "$stage" "$dir"
+    trap - EXIT
+    printf 'Подготовлен %s\n' "$dir"
+)
+
+prepare() {
+    local arch
+    require_clean
+    for arch in "${arches[@]}"; do
+        prepare_package "$arch"
+    done
+}
+
 push_images() {
-    local arch ref tag upstream_image
+    local arch ref tag upstream_image digest
     command -v skopeo >/dev/null || fail 'Установите skopeo для копирования образов'
     auth_dir=$(mktemp -d)
-    trap 'rm -f -- "$auth_dir/auth.json"; rmdir -- "$auth_dir"' EXIT
+    trap 'rm -f -- "$auth_dir/auth.json" "$auth_dir/manifest.json"; rmdir -- "$auth_dir"' EXIT
     printf '%s' "$STVOR_STACK_KEY" | skopeo login --authfile "$auth_dir/auth.json" \
         --username ci --password-stdin "$registry"
     upstream_image=$(jq -er '.image' "$upstream")
@@ -134,6 +191,9 @@ push_images() {
         tag=${ref%@*}
         skopeo copy --preserve-digests --authfile "$auth_dir/auth.json" \
             "docker://$upstream_image@${ref##*@}" "docker://$registry/$tag"
+        skopeo inspect --raw --authfile "$auth_dir/auth.json" "docker://$registry/$tag" >"$auth_dir/manifest.json"
+        digest=$(sha256sum <"$auth_dir/manifest.json")
+        [[ "sha256:${digest%% *}" == "${ref##*@}" ]] || fail "Digest в реестре не совпал с пакетом для $arch"
     done
 }
 
@@ -152,5 +212,11 @@ case ${1:-} in
     push) publication_target; verify_packages; push_images ;;
     register) publication_target; verify_packages; register ;;
     publish) publication_target; render; verify_packages; push_images; register ;;
+    workflow-check) check_release ;;
+    workflow-build) prepare ;;
+    workflow-inspect) verify_packages; inspect ;;
+    workflow-push) publication_target; verify_packages; push_images ;;
+    workflow-register) publication_target; verify_packages; register ;;
+    workflow-publish) publication_target; verify_packages; push_images; register ;;
     *) fail 'Использование: release.sh render | inspect | push | register | publish' ;;
 esac
